@@ -86,7 +86,8 @@ class Instance:
         nodes: All nodes, keyed by id.
         edges: All directed edges, keyed by `(src, dest)`.
         commodities: All commodities, keyed by id.
-        budget: Total buildout budget, i.e. sum(buildout_cost * units added) <= budget.
+        budget: Cap on total units of capacity added, i.e. sum(units added) <= budget.
+            (Buildout *cost* is not constrained; it is paid in the objective.)
     """
 
     nodes: Mapping[str, Node]
