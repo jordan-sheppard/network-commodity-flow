@@ -1,114 +1,47 @@
-"""The harness for running simulations."""
+"""Experiment harness: run a grid of experiments and collect a results table."""
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass
 
-import networkx as nx
-
-
-class InvalidCommodityError(Exception):
-    """No valid path exists in the graph for a given commodity to ship."""
-
-
-@dataclass
-class Node:
-    """A network node."""
-
-    id: str
-    producer_of: list[Commodity] = field(default_factory=list)
-    consumer_of: list[Commodity] = field(default_factory=list)
+from ncf.distributions import DemandDistribution
+from ncf.formulations.base import Solver
+from ncf.instance import Instance
 
 
-@dataclass
-class Commodity:
-    """A network commodity.
+@dataclass(frozen=True)
+class ExperimentConfig:
+    """The grid of settings to sweep.
 
-    Represents a certain stochastic demand by a consumer node from a producer node.
+    Attributes:
+        instances: Named instances to run on.
+        distributions: Named demand distributions.
+        solvers: Solution methods to compare.
+        sample_sizes: SAA sample sizes N to sweep.
+        replications: SAA replications per setting.
+        n_eval: Out-of-sample evaluation sample size.
+        seed: Base seed for reproducibility.
     """
 
-    # Deterministic Parameters
-    id: str
-    producer: Node
-    consumer: Node
+    instances: dict[str, Instance]
+    distributions: dict[str, DemandDistribution]
+    solvers: Sequence[Solver]
+    sample_sizes: Sequence[int]
+    replications: int
+    n_eval: int
+    seed: int
 
-    # Stochastic Parameters
-    demand: float
 
+def run_experiments(config: ExperimentConfig) -> list[dict[str, object]]:
+    """Run every (instance, distribution, solver, N) combination.
 
-@dataclass
-class DirectedEdge:
-    """A directed network edge.
+    Args:
+        config: The experiment grid.
 
-    Represents an edge's capacity and buildout cost per unit capacity added.
-    Also holds the decisions for both stages of decision variables for this edge:
-        Stage 1: Number of units of capacity built out along this edge
-        Stage 2: Number of units of each commodity shipped along this edge
+    Returns:
+        One flat row (dict) per replication: the setting keys, objective, bound, runtime,
+        out-of-sample cost, status. Easy to feed into `pandas.DataFrame` or write to CSV.
     """
-
-    # Deterministic Parameters
-    src: Node
-    dest: Node
-    initial_capacity: float
-    buildout_cost: float
-
-    # 1st-Stage Decision Variables
-    units_built_out: float = 0.0
-
-    # 2nd-Stage Decision Variables
-    units_shipped: dict[Commodity, float] = field(default_factory=dict)
-
-    def initialize_all_commodities(self, commodities: list[Commodity]) -> None:
-        """Add shipping space for all provided commodities along this edge.
-
-        This method initializes all commodities to have 0 units shipped by default.
-        Any commodities already existing for this edge are dropped before
-        the new ones are initialized.
-        """
-        self.units_shipped = {commodity: 0.0 for commodity in commodities}
-
-
-class CommodityFlowProblem:
-    """Represents a full commodity flow problem with all variables and parameters."""
-
-    def __init__(
-        self,
-        nodes: list[Node],
-        commodities: list[Commodity],
-        directed_edges: list[DirectedEdge],
-    ) -> None:
-        """Initialize a commodity flow problem from given data.
-
-        Raises:
-            InvalidCommodityError: If there is no viable shipping path for a commodity.
-        """
-        # Store problem data
-        self.nodes = nodes
-        self.edges = directed_edges
-        self.commodities = commodities
-
-        # Build and validate network flow problem as graph
-        self._network = self._build_network()
-        self._validate_commodities()
-
-    def _build_network(self) -> nx.DiGraph[str]:
-        """Build a directed network from given nodes and edges."""
-        network: nx.DiGraph[str] = nx.DiGraph()
-        network.add_nodes_from([(node.id, {"node_data": node}) for node in self.nodes])
-        network.add_edges_from(
-            [(edge.src.id, edge.dest.id, {"edge_data": edge}) for edge in self.edges]
-        )
-        return network
-
-    def _validate_commodities(self) -> None:
-        """Validate that there exists at least 1 path between all commodities.
-
-        Raises:
-            InvalidCommodityError: If there is no viable shipping path for a commodity.
-        """
-        for commodity in self.commodities:
-            if not nx.has_path(self._network, commodity.producer.id, commodity.consumer.id):
-                err_msg = (
-                    f"Commodity {commodity.id} requires path from node "
-                    f"{commodity.producer.id} to node {commodity.consumer.id}; "
-                    "no such path exists in the network. Aborting."
-                )
-                raise InvalidCommodityError(err_msg)
+    # TODO(you): nested loops over the config axes calling ncf.saa.run_saa; flatten each
+    #   replication into a row dict. Optionally write rows to results/*.csv as you go so a
+    #   crashed long run keeps partial output (add `results/` to .gitignore).
+    raise NotImplementedError
