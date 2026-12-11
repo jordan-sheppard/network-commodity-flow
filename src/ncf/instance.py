@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import networkx as nx
 
+from ncf.scenarios import ScenarioSet
+
 
 class InvalidCommodityError(Exception):
     """No valid path exists in the graph for a given commodity to ship."""
@@ -21,6 +23,10 @@ class UnknownNodeError(Exception):
 
 class ParameterDomainError(Exception):
     """A parameter is outside of its valid domain."""
+
+
+class ScenarioMismatchError(Exception):
+    """A scenario set's commodity ids don't match the instance's commodities."""
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,32 @@ class Instance:
 
         # Check (3): For each commodity, exists a path from producer to consumer
         self._validate_commodities()
+
+    def validate_scenarios(self, scenarios: ScenarioSet) -> None:
+        """Check that a scenario set is compatible with this instance.
+
+        Every solver should call this first thing in `solve` (and drivers like `run_saa` may call
+        it once up front to fail fast). `ScenarioSet` already guarantees its scenarios agree with
+        each other, so this only needs to compare the first scenario's commodity keys against
+        this instance's commodity keys.
+
+        Args:
+            scenarios: The scenario set to check.
+
+        Raises:
+            ScenarioMismatchError: If any scenario's demand keys differ from
+                `self.commodities` (a commodity is missing a demand, or a demand has no
+                commodity).
+        """
+        scenario_set_commodity_keys = set(scenarios.scenarios[0].demand.keys())
+        instance_commodity_keys = set(self.commodities.keys())
+        if scenario_set_commodity_keys != instance_commodity_keys:
+            scenario_set_extra = scenario_set_commodity_keys.difference(instance_commodity_keys)
+            scenario_set_missing = instance_commodity_keys.difference(scenario_set_commodity_keys)
+            raise ScenarioMismatchError(
+                f"Scenario set has extra commodity keys: {scenario_set_extra}, "
+                f"and missing commodity keys: {scenario_set_missing}."
+            )
 
     def _validate_nodes(self) -> None:
         """Check that very edge endpoint and commodity producer/consumer is in self.nodes.

@@ -9,8 +9,10 @@ from ncf.instance import (
     InvalidCommodityError,
     Node,
     ParameterDomainError,
+    ScenarioMismatchError,
     UnknownNodeError,
 )
+from ncf.scenarios import ScenarioSet
 
 
 @pytest.fixture
@@ -241,3 +243,56 @@ def test_dataclasses_are_frozen(well_formed_instance: Instance) -> None:
         well_formed_instance.commodities["apples"].unmet_penalty = 0.0  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
         well_formed_instance.budget = 0.0  # type: ignore[misc]
+
+
+# --- validate_scenarios ---
+
+
+def test_validate_scenarios_accepts_matching_commodity_ids(
+    well_formed_instance: Instance,
+) -> None:
+    scenarios = ScenarioSet.equiprobable([{"apples": 1.0}, {"apples": 2.0}])
+
+    well_formed_instance.validate_scenarios(scenarios)
+
+
+def test_validate_scenarios_accepts_multiple_commodities() -> None:
+    nodes = {"1": Node("1"), "2": Node("2")}
+    edges = {("1", "2"): Edge("1", "2", 3.5, 7.2)}
+    commodities = {
+        "apples": Commodity("apples", "1", "2", 15.3),
+        "bananas": Commodity("bananas", "1", "2", 4.0),
+    }
+    instance = Instance(nodes, edges, commodities, budget=25.2)
+    scenarios = ScenarioSet.equiprobable([{"apples": 1.0, "bananas": 2.0}])
+
+    instance.validate_scenarios(scenarios)
+
+
+def test_validate_scenarios_missing_commodity_raises(well_formed_instance: Instance) -> None:
+    # Instance has "apples"; the scenarios only know "bananas".
+    scenarios = ScenarioSet.equiprobable([{"bananas": 1.0}])
+
+    with pytest.raises(ScenarioMismatchError):
+        well_formed_instance.validate_scenarios(scenarios)
+
+
+def test_validate_scenarios_partially_missing_commodity_raises() -> None:
+    nodes = {"1": Node("1"), "2": Node("2")}
+    edges = {("1", "2"): Edge("1", "2", 3.5, 7.2)}
+    commodities = {
+        "apples": Commodity("apples", "1", "2", 15.3),
+        "bananas": Commodity("bananas", "1", "2", 4.0),
+    }
+    instance = Instance(nodes, edges, commodities, budget=25.2)
+    scenarios = ScenarioSet.equiprobable([{"apples": 1.0}])
+
+    with pytest.raises(ScenarioMismatchError):
+        instance.validate_scenarios(scenarios)
+
+
+def test_validate_scenarios_extra_commodity_raises(well_formed_instance: Instance) -> None:
+    scenarios = ScenarioSet.equiprobable([{"apples": 1.0, "cherries": 2.0}])
+
+    with pytest.raises(ScenarioMismatchError):
+        well_formed_instance.validate_scenarios(scenarios)
