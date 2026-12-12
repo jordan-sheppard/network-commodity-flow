@@ -42,9 +42,6 @@ class ScenarioSet:
 
     def __post_init__(self) -> None:
         """Validate the set on construction."""
-        # TODO(you): require non-empty, probabilities >= 0 and summing to 1 (isclose), and
-        #   all scenarios keyed by the same commodity ids.
-
         # Check nonempty
         if len(self.scenarios) == 0:
             raise InvalidScenarioSetError("Cannot provide an empty scenario set.")
@@ -80,7 +77,6 @@ class ScenarioSet:
         Returns:
             The equally weighted scenario set.
         """
-        # TODO(you): wrap each mapping in Scenario(demand, 1/len(demands)).
         N = len(demands)
         if N == 0:
             raise InvalidScenarioSetError(

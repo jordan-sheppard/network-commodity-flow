@@ -8,10 +8,12 @@ commodity competition -> routing -> stochastic weighting -> invariants.
 
 import pytest
 
+from ncf.formulations.base import NoSolutionError
 from ncf.formulations.extensive import ExtensiveForm, InvalidSolverConfigError
 from ncf.instance import Commodity, Edge, Instance, Node, ScenarioMismatchError
 from ncf.scenarios import Scenario, ScenarioSet
 from ncf.solution import Solution
+from ncf.variants import ChanceConstrained
 
 TOL = 1e-6
 
@@ -357,3 +359,17 @@ def test_scenario_with_extra_commodity_raises() -> None:
 
     with pytest.raises(ScenarioMismatchError):
         _solve(instance, scenarios)
+
+
+# --- No solution ---
+
+
+def test_infeasible_model_raises_no_solution_error_with_status() -> None:
+    # Capacity 2, no budget, demand 5: requiring full service in every scenario is impossible.
+    instance = _line_instance([2.0], [1.0], penalty=3.0, budget=0.0)
+    solver = ExtensiveForm(variant=ChanceConstrained(tau=0.0, epsilon=0.0))
+
+    with pytest.raises(NoSolutionError) as excinfo:
+        solver.solve(instance, _apple_scenarios([5.0]))
+
+    assert excinfo.value.status == "infeasible"

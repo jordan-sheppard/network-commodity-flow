@@ -1,6 +1,5 @@
 """Extensive form (deterministic equivalent): one big model containing every scenario."""
 
-from dataclasses import dataclass
 from itertools import product
 from typing import Any
 
@@ -10,17 +9,16 @@ import numpy as np
 import scipy.sparse as sp
 from gurobipy import GRB
 
+from ncf.formulations.base import NoSolutionError
+from ncf.formulations.variables import ModelVariables
 from ncf.instance import Instance
 from ncf.scenarios import ScenarioSet
 from ncf.solution import Solution
+from ncf.variants import ExpectedCost, ProblemVariant
 
 
 class InvalidSolverConfigError(Exception):
     """Raised when invalid solver configuration is provided to Gurobi."""
-
-
-class NoSolutionError(Exception):
-    """Gurobi finished without any solution to report (e.g. a time limit hit too early)."""
 
 
 # Human-readable names for the Gurobi status codes we expect to see.
@@ -33,32 +31,23 @@ _STATUS_NAMES: dict[int, str] = {
 }
 
 
-@dataclass(frozen=True)
-class ModelVariables:
-    """The gurobipy decision variables of one extensive-form model.
-
-    Attributes:
-        build: x[e], first-stage capacity added on edge `e = (src, dest)`.
-        flow: y[s, e, k], units of commodity `k` shipped on edge `e` in scenario `s`.
-        unmet: u[s, k], units of commodity `k` left unmet in scenario `s`.
-    """
-
-    build: gp.tupledict[Any, gp.Var]
-    flow: gp.tupledict[Any, gp.Var]
-    unmet: gp.tupledict[Any, gp.Var]
-
-
 class ExtensiveForm:
     """Solve the whole scenario set as a single gurobipy model (ground truth for small N)."""
 
     name = "extensive"
 
-    def __init__(self, time_limit_s: float | None = None, output_flag: bool = False) -> None:
+    def __init__(
+        self,
+        time_limit_s: float | None = None,
+        output_flag: bool = False,
+        variant: ProblemVariant | None = None,
+    ) -> None:
         """Configure the solver.
 
         Args:
             time_limit_s: Optional Gurobi TimeLimit.
             output_flag: Whether Gurobi prints its log.
+            variant: Which problem to solve (see `ncf.variants`); defaults to `ExpectedCost`.
         """
         # Validate inputs
         if time_limit_s is not None and time_limit_s < 0:
@@ -69,6 +58,7 @@ class ExtensiveForm:
         # Store solver config options
         self.time_limit_s = time_limit_s
         self.output_flag = output_flag
+        self.variant: ProblemVariant = variant if variant is not None else ExpectedCost()
 
     def solve(self, instance: Instance, scenarios: ScenarioSet) -> Solution:
         """Build and solve the deterministic equivalent.
@@ -84,7 +74,8 @@ class ExtensiveForm:
             ScenarioMismatchError: If any scenario's demand keys differ from
                 `instance.commodities` (a commodity is missing a demand, or a demand has no
                 commodity).
-            NoSolutionError: If Gurobi stops without a solution (e.g. a very short time limit).
+            NoSolutionError: If Gurobi stops without a solution (the model is infeasible, or a
+                very short time limit); its `status` is e.g. "infeasible" or "time_limit".
         """
         # 1. Validate scenarios (ensure commodities are all in common)
         instance.validate_scenarios(scenarios)
@@ -102,7 +93,9 @@ class ExtensiveForm:
                 # 3. Read results here: values are gone once the model is disposed
                 if model.SolCount == 0:
                     status = _STATUS_NAMES.get(model.Status, f"status_{model.Status}")
-                    raise NoSolutionError(f"Gurobi returned no solution (status: {status}).")
+                    raise NoSolutionError(
+                        f"Gurobi returned no solution (status: {status}).", status=status
+                    )
 
                 return Solution(
                     build={e: var.X for e, var in variables.build.items()},
@@ -183,17 +176,28 @@ class ExtensiveForm:
                 flow_and_unmet = [z[s, e, k] for e in edges] + [u[s, k]]
                 model.addConstr(u[s, k] <= demand, name=f"unmet_cap[{s},{k}]")
                 # gurobipy accepts scipy sparse matrices at runtime; its stubs only list ndarray.
-                model.addMConstr(  # type: ignore[call-overload]
-                    A, flow_and_unmet, "=", demand * b, name=f"bal[{s},{k}]"
+                model.addMConstr(
+                    A,
+                    flow_and_unmet,
+                    "=",
+                    demand * b,
+                    name=f"bal[{s},{k}]",  # type: ignore[call-overload]
                 )
 
-        ## 4. Objective: buildout cost + expected unmet-demand penalty
-        buildout_cost = gp.quicksum(instance.edges[e].buildout_cost * x[e] for e in edges)
-        expected_penalty = gp.quicksum(
-            scenarios.scenarios[s].probability * instance.commodities[k].unmet_penalty * u[s, k]
-            for s in scenario_idxs
-            for k in commodities
+        ## 4. Per-scenario expressions that problem variants build on
+        variables = ModelVariables(
+            build=x,
+            flow=z,
+            unmet=u,
+            buildout_cost=gp.quicksum(instance.edges[e].buildout_cost * x[e] for e in edges),
+            unmet_total={s: gp.quicksum(u[s, k] for k in commodities) for s in scenario_idxs},
+            recourse_cost={
+                s: gp.quicksum(instance.commodities[k].unmet_penalty * u[s, k] for k in commodities)
+                for s in scenario_idxs
+            },
         )
-        model.setObjective(buildout_cost + expected_penalty, GRB.MINIMIZE)
 
-        return ModelVariables(build=x, flow=z, unmet=u)
+        ## 5. Let the problem variant add its constraints and set the objective
+        self.variant.apply(model, instance, scenarios, variables)
+
+        return variables
